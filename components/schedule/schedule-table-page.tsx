@@ -28,6 +28,7 @@ type SchedulePageProps = {
     month?: string;
     week?: string;
     brand?: string;
+    campaign?: string;
     period?: string;
   }>;
 };
@@ -50,6 +51,7 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
   const weekParam =
     resolvedSearchParams?.week ?? format(startOfWeek(new Date(), { weekStartsOn: 1 }), "yyyy-MM-dd");
   const brandFilter = resolvedSearchParams?.brand ?? "all";
+  const campaignFilter = resolvedSearchParams?.campaign?.trim() ?? "";
   const now = new Date();
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const weekEnd = new Date(now);
@@ -86,6 +88,7 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
             brand: true,
             tone: true,
             targetAudience: true,
+            campaignName: true,
             primaryAssetId: true,
             assetImage: true,
           },
@@ -104,6 +107,7 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
 
   const rowsWithReadiness = scheduleRows.map((row) => ({
     ...row,
+    campaignName: row.campaignName?.trim() || row.content?.campaignName?.trim() || "",
     readiness: getScheduleReadiness({
       channel: row.channel,
       platformAccount: row.platformAccount,
@@ -137,7 +141,15 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
     ),
   ).sort((a, b) => a.localeCompare(b));
 
-  const periodRows = brandScopedRows.filter((row) => {
+  const campaignNames = [...new Set([
+    ...allCampaigns.map((campaign) => campaign.campaign_name.trim()),
+    ...rowsWithReadiness.map((row) => row.campaignName),
+    campaignFilter,
+  ].filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const campaignScopedRows = brandScopedRows.filter(
+    (row) => !campaignFilter || row.campaignName === campaignFilter,
+  );
+  const periodRows = campaignScopedRows.filter((row) => {
     if (period === "past") return row.scheduledFor < todayStart;
     if (period === "upcoming") return row.scheduledFor >= todayStart;
     return true;
@@ -182,9 +194,7 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
       params.set("queue", resolvedQueue);
     }
 
-    if (resolvedView !== "month") {
-      params.set("view", resolvedView);
-    }
+    params.set("view", resolvedView);
 
     params.set("month", resolvedMonth);
     params.set("week", resolvedWeek);
@@ -192,6 +202,8 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
     if (resolvedBrand !== "all") {
       params.set("brand", resolvedBrand);
     }
+
+    if (campaignFilter) params.set("campaign", campaignFilter);
 
     if (resolvedPeriod !== "upcoming") {
       params.set("period", resolvedPeriod);
@@ -243,10 +255,10 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
         <nav aria-label="Schedule date range" className="plan-status-tabs schedule-period-tabs">
           {(["upcoming", "past", "all"] as const).map((tab) => {
             const count = tab === "upcoming"
-              ? brandScopedRows.filter((row) => row.scheduledFor >= todayStart).length
+              ? campaignScopedRows.filter((row) => row.scheduledFor >= todayStart).length
               : tab === "past"
-                ? brandScopedRows.filter((row) => row.scheduledFor < todayStart).length
-                : brandScopedRows.length;
+                ? campaignScopedRows.filter((row) => row.scheduledFor < todayStart).length
+                : campaignScopedRows.length;
             return <Link data-active={period === tab} href={buildScheduleHref({ period: tab })} key={tab}>{tab}<span>{count}</span></Link>;
           })}
         </nav>
@@ -311,6 +323,24 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
               </Link>
             ))}
           </div>
+          <form className="toolbar__group" action="/schedule" method="get">
+            <input type="hidden" name="view" value={view} />
+            <input type="hidden" name="brand" value={brandFilter} />
+            <input type="hidden" name="queue" value={queue} />
+            <input type="hidden" name="period" value={period} />
+            <input type="hidden" name="month" value={monthParam} />
+            <input type="hidden" name="week" value={weekParam} />
+            <label>
+              Campaign
+              <select name="campaign" defaultValue={campaignFilter} key={campaignFilter}>
+                <option value="">All campaigns</option>
+                {campaignNames.map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            </label>
+            <button className="button button--secondary" type="submit">Apply</button>
+          </form>
         </div>
 
         {view === "month" || view === "week" ? (
@@ -384,8 +414,7 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
           <div className="card card--padded empty-state">
             <h3>No schedule entries in this queue</h3>
             <p className="muted">
-              Adjust the queue filter or create a new schedule entry to populate this workflow
-              view.
+              Adjust the filters or create a new schedule entry.
             </p>
           </div>
         ) : (
