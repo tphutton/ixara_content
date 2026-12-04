@@ -137,5 +137,42 @@ operations.push({name:'link_imported_publication',description:'Link an imported 
  inputSchema:objectSchema({publishedPostId:string,contentId:string,scheduleId:string,variantLabel:string},['publishedPostId','contentId']),scope:'ixara-content:write',mutating:true,
  snapshot:async(args,tx)=>({post:await tx.publishedPost.findUniqueOrThrow({where:{id:args.publishedPostId}}),content:await tx.content.findUniqueOrThrow({where:{id:args.contentId}}),schedule:args.scheduleId?await tx.contentSchedule.findUniqueOrThrow({where:{id:args.scheduleId},include:{publishedPosts:true}}):null}),
  run:async(args,access)=>linkImportedPublication(args,access.id)});
+
+ // Editorial calendar operations use the same transactional preview/apply engine.
+const calendarFilters = {brand:string,channel:string,status:string,startDate:string,endDate:string,limit:{type:'integer'},offset:{type:'integer'}};
+function calendarDate(value:string) {
+ const date=new Date(value);
+ if(!Number.isFinite(date.getTime()))throw new McpError(400,'Invalid calendar date.');
+ return date;
+}
+operations.push({name:'list_calendar_entries',description:'Read a filtered, paginated calendar. End date is exclusive. Includes linked content IDs for reconciliation.',
+ inputSchema:objectSchema(calendarFilters),scope:'ixara-content:read',mutating:false,
+ run:async args=>{
+ const where:any={};
+ if(args.brand)where.brand={equals:args.brand,mode:'insensitive'};
+ if(args.channel)where.channel={equals:args.channel,mode:'insensitive'};
+ if(args.status)where.status=args.status;
+ if(args.startDate||args.endDate)where.scheduledFor={...(args.startDate?{gte:calendarDate(args.startDate)}:{}),...(args.endDate?{lt:calendarDate(args.endDate)}:{})};
+ const limit=Math.min(100,Math.max(1,args.limit??50)),offset=Math.max(0,args.offset??0);
+ const [total,items]=await Promise.all([prisma.contentSchedule.count({where}),prisma.contentSchedule.findMany({where,skip:offset,take:limit,orderBy:[{scheduledFor:'asc'},{id:'asc'}],include:{content:{select:{id:true,title:true,brand:true}},blog:{select:{id:true,title:true}}}})]);
+ return {total,items,nextOffset:offset+items.length<total?offset+items.length:null};
+ }});
+const planFields={title:string,brief:string,objective:string,targetAudience:string,keyMessage:string,callToAction:string,tone:string,channel:string,scheduledFor:string,campaignName:string,assetRequest:string};
+operations.push({name:'update_content_plan_item',description:'Edit an unapproved content plan item without changing its linked content or assets.',
+ inputSchema:objectSchema({id:string,...planFields},['id']),scope:'ixara-content:write',mutating:true,
+ snapshot:async(args,tx)=>tx.contentPlanItem.findUniqueOrThrow({where:{id:args.id}}),
+ guard:async(args,tx)=>{const row=await tx.contentPlanItem.findUniqueOrThrow({where:{id:args.id},include:{plan:true}});if(!['planned','blocked'].includes(row.status)||!['draft','review'].includes(row.plan.status))throw new McpError(409,'Only unapproved plan items in draft or review plans can be edited.');},
+ run:async(args,access)=>{const {id,scheduledFor,...fields}=args;const before=await prisma.contentPlanItem.findUniqueOrThrow({where:{id}});const after=await prisma.contentPlanItem.update({where:{id},data:{...fields,...(scheduledFor!==undefined?{scheduledFor:calendarDate(scheduledFor)}:{})}});await createActionLog({userId:access.id,actionType:'update',targetType:'content_plan_item',targetId:id,summary:'MCP edited plan item',beforeData:before,afterData:after,source:'ai'});return after;}});
+const scheduleFields={scheduledFor:string,channel:string,platformAccount:string,brand:string,campaignName:string,notes:string};
+const batchItem=objectSchema({id:string,contentId:string,blogId:string,...scheduleFields},['scheduledFor']);
+operations.push({name:'bulk_edit_calendar',description:'Atomically create planned entries or reschedule existing planned entries (maximum 40). Does not approve or publish. Duplicate linked content/channel/time is rejected.',
+ inputSchema:objectSchema({entries:{type:'array',maxItems:40,items:batchItem}},['entries']),scope:'ixara-content:write',mutating:true,
+ guard:async(args,tx)=>{const seen=new Set<string>();if(!args.entries.length)throw new McpError(400,'Entries required.');for(const entry of args.entries){calendarDate(entry.scheduledFor);if(entry.id){if(seen.has(entry.id))throw new McpError(400,'Duplicate schedule ID.');seen.add(entry.id);const row=await tx.contentSchedule.findUniqueOrThrow({where:{id:entry.id}});if(row.status!=='planned')throw new McpError(409,'Only planned entries may be rescheduled.');if(entry.contentId||entry.blogId||entry.brand)throw new McpError(400,'Existing content and brand cannot be replaced in a batch.');}else if(Boolean(entry.contentId)===Boolean(entry.blogId)||!entry.channel||!entry.brand)throw new McpError(400,'New entries require exactly one content or blog ID, channel and brand.');}},
+ snapshot:async(args,tx)=>Promise.all(args.entries.map(async(e:any)=>({row:e.id?await tx.contentSchedule.findUniqueOrThrow({where:{id:e.id}}):null,content:e.contentId?await tx.content.findUniqueOrThrow({where:{id:e.contentId}}):null,blog:e.blogId?await tx.blog.findUniqueOrThrow({where:{id:e.blogId}}):null}))),
+ run:async(args,access)=>{const results=[];for(const entry of args.entries){const before=entry.id?await prisma.contentSchedule.findUniqueOrThrow({where:{id:entry.id}}):null;const contentId=before?.contentId??entry.contentId,blogId=before?.blogId??entry.blogId,channel=entry.channel??before?.channel;const scheduledFor=calendarDate(entry.scheduledFor);
+ const duplicate=await prisma.contentSchedule.findFirst({where:{...(entry.id?{id:{not:entry.id}}:{}),status:{not:'cancelled'},scheduledFor,channel,...(contentId?{contentId}:{blogId})}});if(duplicate)throw new McpError(409,'Duplicate calendar entry: '+duplicate.id);
+ results.push(await executeContentOpsTool(entry.id?'update_schedule_entry':'create_schedule_entry',{...entry,...(!entry.id?{status:'planned'}:{})},{access}));}return {count:results.length,results};}
+});
+
 const scopes=['ixara-content:read',...(process.env.IXARA_MCP_WRITE_ENABLED==='true'?['ixara-content:write','ixara-content:approve']:[])];
 export const handleMcp=createEngine(prisma,operations,{name:'Ixara Content',scopes,actor});
