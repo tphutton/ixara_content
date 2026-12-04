@@ -90,6 +90,7 @@ export function PublishingCalendar({
   campaigns,
   contentOptions,
   initialBrand,
+  initialCampaign,
   initialMonth,
   initialWeek,
   initialView,
@@ -101,6 +102,7 @@ export function PublishingCalendar({
   campaigns: CampaignWindow[];
   contentOptions: { id: string; title: string; brand: string | null }[];
   initialBrand?: string;
+  initialCampaign?: string;
   initialMonth?: string;
   initialWeek?: string;
   initialView?: string;
@@ -141,6 +143,7 @@ export function PublishingCalendar({
   const [period, setPeriod] = useState(initialPeriod === "past" ? "past" : "upcoming");
   const [agendaLimit, setAgendaLimit] = useState(14);
   const [brand, setBrand] = useState(initialBrand ?? "all");
+  const [campaign, setCampaign] = useState(initialCampaign?.trim() ?? "");
   const [platform, setPlatform] = useState(initialPlatform ?? "all");
   const [status, setStatus] = useState(initialStatus ?? "all");
   const [selected, setSelected] = useState<CalendarEntry | null>(null);
@@ -158,10 +161,16 @@ export function PublishingCalendar({
       status,
       period,
     });
+    if (campaign) query.set("campaign", campaign);
     window.history.replaceState(null, "", `/schedule?${query}`);
-  }, [view, anchor, brand, platform, status, period]);
-  useEffect(() => setAgendaLimit(14), [period, brand, platform, status]);
+  }, [view, anchor, brand, campaign, platform, status, period]);
+  useEffect(() => setAgendaLimit(14), [period, brand, campaign, platform, status]);
   const brands = [...new Set(entries.map((e) => e.brand))].sort();
+  const campaignNames = [...new Set([
+    ...campaigns.map((item) => item.title.trim()),
+    ...entries.flatMap((entry) => entry.campaign ? [entry.campaign] : []),
+    campaign,
+  ].filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const monthStart = anchor.slice(0, 7) + "-01";
   const monday = (key: string) =>
     shift(key, -(dayDate(key).getUTCDay() + 6) % 7);
@@ -180,6 +189,7 @@ export function PublishingCalendar({
   const visible = entries.filter(
     (e) =>
       (brand === "all" || e.brand === brand) &&
+      (!campaign || e.campaign === campaign) &&
       (platform === "all" || e.platform.toLowerCase().includes(platform)) &&
       (status === "all"
         ? e.status !== "cancelled"
@@ -212,6 +222,7 @@ export function PublishingCalendar({
     : end;
   const activeCampaigns = campaigns.filter(
     (c) =>
+      (!campaign || c.title.trim() === campaign) &&
       c.start &&
       calendarDay(c.start) <= campaignEnd &&
       calendarDay(c.end ?? c.start) >= campaignStart &&
@@ -406,6 +417,19 @@ export function PublishingCalendar({
                 {v[0].toUpperCase() + v.slice(1)}
               </button>
             ))}
+            <Link
+              className="button button--secondary"
+              href={`/schedule?${new URLSearchParams({
+                view: "table",
+                brand,
+                month: anchor.slice(0, 7),
+                week: anchor,
+                period,
+                ...(campaign ? { campaign } : {}),
+              })}`}
+            >
+              Manage table
+            </Link>
           </div>
           <div className="toolbar__group">
             <label>
@@ -414,6 +438,15 @@ export function PublishingCalendar({
                 <option value="all">All brands</option>
                 {brands.map((b) => (
                   <option key={b}>{b}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Campaign
+              <select value={campaign} onChange={(e) => setCampaign(e.target.value)}>
+                <option value="">All campaigns</option>
+                {campaignNames.map((name) => (
+                  <option key={name}>{name}</option>
                 ))}
               </select>
             </label>
