@@ -18,6 +18,7 @@ type Props = {
     month?: string;
     week?: string;
     brand?: string;
+    campaign?: string;
     period?: string;
     queue?: string;
     platform?: string;
@@ -83,7 +84,7 @@ export default async function SchedulePage(props: Props) {
           s.content.selectedVariant?.cta ?? s.content.cta,
         ].filter(Boolean).join("\n\n")
       : s.blog?.text1 ?? "",
-    campaign: s.campaignName,
+    campaign: s.campaignName?.trim() || s.content?.campaignName?.trim() || null,
     contentId: s.contentId,
     contentTitle: s.content?.title ?? null,
     scheduleId: s.id,
@@ -118,7 +119,7 @@ export default async function SchedulePage(props: Props) {
       platform: p.platform,
       account: p.platformAccountName ?? p.connectedAccount?.accountName ?? "",
       caption: p.captionSnapshot ?? "",
-      campaign: p.schedule?.campaignName ?? p.content?.campaignName ?? null,
+      campaign: p.schedule?.campaignName?.trim() || p.content?.campaignName?.trim() || null,
       contentId: p.contentId,
       contentTitle: p.content?.title ?? null,
       scheduleId: p.scheduleId,
@@ -152,17 +153,9 @@ export default async function SchedulePage(props: Props) {
         title="Publishing calendar"
         description="Plan content, review published posts and track their performance. All times Asia/Bangkok."
         actions={
-          <>
-            <Link
-              className="button button--secondary"
-              href="/schedule?view=table"
-            >
-              Manage table
-            </Link>
-            <Link className="button button--primary" href="/schedule/new">
-              Create entry
-            </Link>
-          </>
+          <Link className="button button--primary" href="/schedule/new">
+            Create entry
+          </Link>
         }
       />
       {!campaignsResult.ok && (
@@ -186,6 +179,7 @@ export default async function SchedulePage(props: Props) {
         }
         contentOptions={contentOptions}
         initialBrand={search.brand}
+        initialCampaign={search.campaign}
         initialMonth={search.month}
         initialWeek={search.week}
         initialView={search.view}
