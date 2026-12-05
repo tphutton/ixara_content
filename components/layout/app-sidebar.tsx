@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -21,6 +22,8 @@ import {
   ShieldCheck,
   Send,
   Sparkles,
+  Menu,
+  X,
   Moon,
   Sun,
 } from "lucide-react";
@@ -76,9 +79,11 @@ const IXARA_LOGO_URL = "https://media.ixara.tech/wp-content/uploads/2026/07/Chat
 
 export function AppSidebar() {
   const pathname = usePathname();
+  const menu = useRef<HTMLDialogElement>(null);
+  const closeMenu = () => menu.current?.close();
+  const navigation = (mobile = false) => (
 
-  return (
-    <aside className="sidebar">
+    <>
       <div className="sidebar__brand">
         <div className="sidebar__logo">
           <Image
@@ -105,7 +110,7 @@ export function AppSidebar() {
 
                 return (
                   <li key={item.href}>
-                    <Link className="nav-link" data-active={isActive} href={item.href}>
+                    <Link className="nav-link" data-active={isActive} aria-current={isActive ? "page" : undefined} href={item.href} onClick={mobile ? closeMenu : undefined}>
                       <Icon size={18} />
                       <span>{item.label}</span>
                     </Link>
@@ -119,6 +124,22 @@ export function AppSidebar() {
       <div className="sidebar__footer">
         <ThemeToggle darkIcon={Moon} lightIcon={Sun} />
       </div>
-    </aside>
+    </>
+  );
+
+  return (
+    <>
+      <aside className="sidebar">{navigation()}</aside>
+      <header className="mobile-workspace-bar">
+        <Link href="/dashboard" className="mobile-workspace-brand">Ixara Content</Link>
+        <button type="button" className="mobile-menu-button" aria-label="Open navigation" aria-haspopup="dialog" onClick={() => menu.current?.showModal()}><Menu size={24} /></button>
+      </header>
+      <dialog ref={menu} className="mobile-workspace-menu" aria-label="Workspace navigation" onClick={(event) => { if (event.target === event.currentTarget) closeMenu(); }}>
+        <div className="mobile-workspace-menu__inner">
+          <div className="mobile-workspace-menu__heading"><strong>Navigation</strong><button type="button" className="mobile-menu-button" aria-label="Close navigation" onClick={closeMenu}><X size={24} /></button></div>
+          {navigation(true)}
+        </div>
+      </dialog>
+    </>
   );
 }
